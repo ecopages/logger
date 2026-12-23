@@ -16,16 +16,17 @@ type TimestampFormat = 'full' | 'time' | 'short';
 
 export interface LoggerOptions {
   /**
-   * Prints debug messages. Short for `level: 'DEBUG'`, and ignored when `level` is set.
+   * Prints debug messages, whatever `level` says.
    */
   debug?: boolean;
   /**
    * The least severe level to print. Timers count as `INFO`.
-   * Defaults to 'INFO', or to 'DEBUG' when `debug` is true.
+   * Defaults to 'INFO'.
    */
   level?: MinimumLevel;
   /**
-   * Turns colors on or off, whatever the environment says.
+   * Turns the logger's own colors on or off, whatever the environment says.
+   * The console still decides whether to highlight objects and numbers.
    * By default a terminal decides, along with the `NO_COLOR` and `FORCE_COLOR` variables, and browsers use colors.
    */
   color?: boolean;
@@ -107,15 +108,15 @@ export class Logger {
    * @throws {TypeError} When `level` or a color in `colors` is not valid.
    */
   constructor(prefix: string, options: LoggerOptions = {}) {
-    const { debug = false, level = debug ? 'DEBUG' : 'INFO', colors = {} } = options;
-    if (!Object.hasOwn(SEVERITY, level)) {
+    const { debug = false, level = 'INFO', colors = {} } = options;
+    if (typeof SEVERITY[level] !== 'number') {
       throw new TypeError(`Invalid log level ${JSON.stringify(level)}.`);
     }
 
     const styleOf = (type: LevelType) => parseStyle(colors[type] ?? DEFAULT_COLORS[type]);
 
     this.prefix = prefix;
-    this.minimumSeverity = SEVERITY[level];
+    this.minimumSeverity = SEVERITY[debug ? 'DEBUG' : level];
     this.color = options.color;
     this.styles = {
       INFO: styleOf('INFO'),

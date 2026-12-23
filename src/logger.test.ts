@@ -22,7 +22,8 @@ beforeEach(() => {
 
 afterEach(() => {
   globals.process = originalProcess;
-  globals.window = undefined;
+  Reflect.deleteProperty(globals, 'window');
+  Reflect.deleteProperty(globals, 'Deno');
   for (const spy of spies) spy.mockRestore();
   setSystemTime();
 });
@@ -56,7 +57,9 @@ describe('levels', () => {
     [{}, ['info', 'timer', 'warn', 'error']],
     [{ debug: true }, ['debug', 'info', 'timer', 'warn', 'error']],
     [{ level: 'DEBUG' }, ['debug', 'info', 'timer', 'warn', 'error']],
-    [{ level: 'WARN', debug: true }, ['warn', 'error']],
+    [{ level: 'WARN' }, ['warn', 'error']],
+    [{ level: 'WARN', debug: false }, ['warn', 'error']],
+    [{ level: 'WARN', debug: true }, ['debug', 'info', 'timer', 'warn', 'error']],
     [{ level: 'ERROR' }, ['error']],
     [{ level: 'SILENT' }, []],
   ])('%j prints only severe enough messages', (options, expected) => {
@@ -117,9 +120,13 @@ describe('terminal colors', () => {
     ['a pipe', {}, undefined, '[app] hi'],
     ['a terminal without color', { stdout: terminal(1) }, undefined, '[app] hi'],
     ['a pipe with FORCE_COLOR', { env: { FORCE_COLOR: '1' } }, undefined, '\x1b[33m[app] hi\x1b[0m'],
+    ['a pipe with FORCE_COLOR=true', { env: { FORCE_COLOR: 'true' } }, undefined, '\x1b[33m[app] hi\x1b[0m'],
+    ['a pipe with FORCE_COLOR=2', { env: { FORCE_COLOR: '2' } }, undefined, '\x1b[38;5;208m[app] hi\x1b[0m'],
     ['a pipe with FORCE_COLOR=3', { env: { FORCE_COLOR: '3' } }, undefined, '\x1b[38;2;255;136;0m[app] hi\x1b[0m'],
     ['a pipe with FORCE_COLOR=0', { env: { FORCE_COLOR: '0' } }, undefined, '[app] hi'],
     ['a pipe with color: true', {}, true, '\x1b[33m[app] hi\x1b[0m'],
+    ['color: true with NO_COLOR', { env: { NO_COLOR: '1' } }, true, '\x1b[33m[app] hi\x1b[0m'],
+    ['a terminal that reports no depth', { stdout: { isTTY: true } }, undefined, '\x1b[33m[app] hi\x1b[0m'],
     ['a terminal with color: false', { stdout: terminal(24) }, false, '[app] hi'],
   ])('decides for %s', (_, server, color, expected) => {
     useServer(server);
@@ -130,6 +137,23 @@ describe('terminal colors', () => {
   it("passes the environment to the terminal's own detection", () => {
     const stdout = { isTTY: true, getColorDepth: (env: Record<string, string>) => (env.NO_COLOR ? 1 : 24) };
     useServer({ stdout, env: { NO_COLOR: '1' } });
+    new Logger('[app]').info('hi');
+    expect(printed()).toEqual(['[app] hi']);
+  });
+
+  it('reads only the variables Deno allows without permission', () => {
+    globals.Deno = {};
+    const env = {
+      NO_COLOR: '1',
+      get NODE_DISABLE_COLORS(): string {
+        throw new Error('NotCapable');
+      },
+    };
+    const stdout = {
+      isTTY: true,
+      getColorDepth: (vars: Record<string, string>) => (vars.NODE_DISABLE_COLORS || vars.NO_COLOR ? 1 : 24),
+    };
+    useServer({ stdout, env });
     new Logger('[app]').info('hi');
     expect(printed()).toEqual(['[app] hi']);
   });

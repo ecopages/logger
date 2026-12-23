@@ -21,8 +21,8 @@ export interface TerminalProcess {
  */
 export function getTerminalProcess(): TerminalProcess | undefined {
   const { process } = globalThis as { process?: Partial<TerminalProcess> & { type?: string } };
-  // An Electron renderer can have Node's `process`, but its console is Chromium's.
-  if (!process?.versions?.node || process.type === 'renderer') return undefined;
+  // An Electron renderer or its workers can have Node's `process`, but their console is Chromium's.
+  if (!process?.versions?.node || process.type === 'renderer' || process.type === 'worker') return undefined;
   return process as TerminalProcess;
 }
 
@@ -36,8 +36,18 @@ export function getStreamColorDepth(
   color?: boolean,
 ): ColorDepth {
   if (color === false) return 1;
-  const depth = stream?.isTTY ? ((stream.getColorDepth?.(env) ?? 4) as ColorDepth) : getForcedColorDepth(env);
+  const depth = stream?.isTTY
+    ? ((stream.getColorDepth?.(getDetectionEnv(env)) ?? 4) as ColorDepth)
+    : getForcedColorDepth(env);
   return color && depth === 1 ? 4 : depth;
+}
+
+/**
+ * Returns the variables for `getColorDepth` to read. Deno asks for permission to read most of them, and logging must
+ * not prompt or throw, so there it gets only the two that Deno always allows.
+ */
+function getDetectionEnv(env: TerminalProcess['env']): TerminalProcess['env'] {
+  return 'Deno' in globalThis ? { FORCE_COLOR: env.FORCE_COLOR, NO_COLOR: env.NO_COLOR, TERM: 'xterm' } : env;
 }
 
 /** Reads `FORCE_COLOR` as Node does. A stream that is not a terminal has no `getColorDepth` to ask. */

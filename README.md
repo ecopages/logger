@@ -42,8 +42,8 @@ const logger = new Logger("[my-app]", {
 
 | Option            | Type                                                    | Default   | Description                                                      |
 | ----------------- | ------------------------------------------------------- | --------- | ---------------------------------------------------------------- |
-| `debug`           | boolean                                                 | `false`   | Print debug messages. Short for `level: "DEBUG"`                 |
-| `level`           | "DEBUG" \| "INFO" \| "WARN" \| "ERROR" \| "SILENT"       | `"INFO"`  | Least severe level to print. Wins over `debug`                   |
+| `debug`           | boolean                                                 | `false`   | Print debug messages, whatever `level` says                      |
+| `level`           | "DEBUG" \| "INFO" \| "WARN" \| "ERROR" \| "SILENT"       | `"INFO"`  | Least severe level to print                                      |
 | `color`           | boolean                                                 | automatic | Turn colors on or off. See [Colors](#colors)                     |
 | `colors`          | Partial<ColorConfig>                                    | -         | Color or style of each level                                     |
 | `levelLabel`      | boolean                                                 | `false`   | Print the level's name after the prefix                          |
@@ -53,6 +53,12 @@ const logger = new Logger("[my-app]", {
 | `verboseTimer`    | boolean                                                 | `false`   | Also log when a timer starts                                     |
 
 Timers count as `INFO`.
+
+`debug` wins over `level`, so a quiet logger can be opened up from the environment:
+
+```ts
+const logger = new Logger("[my-app]", { level: "WARN", debug: process.env.APP_DEBUG === "true" });
+```
 
 ### Timestamp formats
 
@@ -76,17 +82,21 @@ const logger = new Logger("[my-app]", {
 ```
 
 - **Names:** `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white` and `gray`. Terminals draw them with the user's theme. In browser consoles all but `black` and `white` are readable on light and dark themes.
-- **Hex values:** `#rgb` or `#rrggbb`. A terminal without true color shows a close one.
+- **Hex values:** `#rgb` or `#rrggbb`. A terminal without true color shows a basic color of the same hue, or the closest of its 256.
 - **Styles:** an object with any of `color`, `background`, `bold`, `dim`, `italic` and `underline`.
 
-Any other value throws a `TypeError` when the logger is created. The style covers the prefix and text. Objects, numbers and errors keep the console's own highlighting.
+Any other color throws a `TypeError` when the logger is created. The style covers the prefix and text. Objects, numbers and errors keep the console's own highlighting.
 
 ### When colors are used
 
 Browser consoles use colors by default. On a server, stdout and stderr are checked separately:
 
 1. The `color` option wins when it is set.
-2. Otherwise a terminal uses the colors it supports, and a file or a pipe gets none. `NO_COLOR` turns colors off, and `FORCE_COLOR` turns them on.
+2. Otherwise a terminal uses the colors it supports, and a file or a pipe gets none. `NO_COLOR` turns colors off. `FORCE_COLOR` turns them on, or off when it is `0`, and wins over `NO_COLOR`.
+
+The `color` option covers the logger's own text. The runtime decides whether to highlight objects and numbers, and `NO_COLOR` turns that off too.
+
+Worker threads on a server do not report a terminal. Set `color: true` or `FORCE_COLOR` to get colors there.
 
 Without color, set `levelLabel: true` to keep the severity visible:
 

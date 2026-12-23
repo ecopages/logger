@@ -12,8 +12,20 @@ describe('toAnsi', () => {
   it('reduces a hex color to what the terminal supports', () => {
     expect(toAnsi({ color: '#ff8800' }, 24)).toBe('\x1b[38;2;255;136;0m');
     expect(toAnsi({ color: '#ff8800' }, 8)).toBe('\x1b[38;5;208m');
+    expect(toAnsi({ color: '#2f3072' }, 8)).toBe('\x1b[38;5;23m');
     expect(toAnsi({ color: '#ff8800' }, 4)).toBe('\x1b[33m');
     expect(toAnsi({ color: '#ff8800' }, 1)).toBe('');
+  });
+
+  it.each([
+    ['#8b0000', 31],
+    ['#000080', 34],
+    ['#800080', 35],
+    ['#111111', 30],
+    ['#888888', 90],
+    ['#eeeeee', 37],
+  ] as const)('keeps the hue of %s in a 16-color terminal', (color, sgr) => {
+    expect(toAnsi({ color }, 4)).toBe(`\x1b[${sgr}m`);
   });
 
   it("keeps a named color in the terminal's own theme at any depth", () => {
@@ -22,7 +34,9 @@ describe('toAnsi', () => {
   });
 
   it('combines text styles with a background', () => {
-    expect(toAnsi({ color: 'white', background: 'red', bold: true, underline: true }, 4)).toBe('\x1b[1;4;37;41m');
+    expect(toAnsi({ color: 'white', background: 'red', bold: true, dim: true, italic: true, underline: true }, 4)).toBe(
+      '\x1b[1;2;3;4;37;41m',
+    );
     expect(toAnsi({ background: '#f80' }, 24)).toBe('\x1b[48;2;255;136;0m');
   });
 

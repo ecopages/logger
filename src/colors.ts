@@ -35,7 +35,7 @@ const HEX_COLOR = /^#(?:[\da-f]{3}|[\da-f]{6})$/i;
 const BACKGROUND_OFFSET = 10;
 const DIM_ALPHA = '99';
 
-const isNamedColor = (color: string): color is NamedColor => Object.hasOwn(NAMED_COLORS, color);
+const isNamedColor = (color: string): color is NamedColor => Object.keys(NAMED_COLORS).includes(color);
 
 /** Returns the style `value` describes, and throws a `TypeError` when one of its colors is not a {@link LogColor}. */
 export function parseStyle(value: LogColor | LogStyle): LogStyle {
@@ -95,7 +95,7 @@ function toSgr(color: LogColor, depth: ColorDepth, offset: number): string {
   const rgb = toRgb(color);
   if (depth === 24) return `${38 + offset};2;${rgb.join(';')}`;
   if (depth === 8) return `${38 + offset};5;${toPaletteIndex(rgb)}`;
-  return String(NAMED_COLORS[nearestNamedColor(rgb)].sgr + offset);
+  return String(toBasicSgr(rgb) + offset);
 }
 
 /** Maps to the 6x6x6 cube of the 256-color palette, whose channels step through 0, 95, 135, 175, 215 and 255. */
@@ -104,10 +104,12 @@ function toPaletteIndex(rgb: [number, number, number]): number {
   return 16 + 36 * r + 6 * g + b;
 }
 
-function nearestNamedColor(rgb: [number, number, number]): NamedColor {
-  const distance = (name: NamedColor) =>
-    toRgb(name).reduce((sum, channel, index) => sum + (channel - rgb[index]) ** 2, 0);
-  return (Object.keys(NAMED_COLORS) as NamedColor[]).reduce((best, name) =>
-    distance(name) < distance(best) ? name : best,
-  );
+/** Maps to one of the basic terminal colors by hue, so a dark color stays visible instead of turning black. */
+function toBasicSgr(rgb: [number, number, number]): number {
+  const max = Math.max(...rgb);
+  const min = Math.min(...rgb);
+  if (max - min < 48) return NAMED_COLORS[max < 64 ? 'black' : max < 192 ? 'gray' : 'white'].sgr;
+
+  const [r, g, b] = rgb.map((channel) => Number(channel > (max + min) / 2));
+  return 30 + r + 2 * g + 4 * b;
 }
