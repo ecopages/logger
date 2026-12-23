@@ -21,4 +21,3 @@ Rework colors and output.
 - Hide timers logged at `DEBUG` unless debug messages are enabled.
 - Start the warning about an unknown timer with the prefix.
 - Add an `exports` map, which blocks imports of files inside the package.
-- Remove the `typescript` peer dependency.
