@@ -1,17 +1,6 @@
 # @ecopages/logger
 
-A lightweight, flexible logging library with color support, timestamps, and timer functionality. This logger supports multiple log levels and allows for easy extension and integration into any project.
-
-## Features
-
-- **Multiple Log Levels**: Supports `INFO`, `ERROR`, `WARN`, and `DEBUG` log levels
-- **Colored Output**: Configurable colors for different log levels in both browser and Node.js environments
-- **Timestamps**: Optional timestamps with configurable formats
-- **Timer Support**: Built-in timer functionality for performance measurements
-- **Debug Utilities**: Helper methods for conditional debug operations
-- **Prefixed Messages**: Customizable prefix for all log messages
-- **Environment Detection**: Automatically adapts output format for browser or Node.js environments
-- **Extensible**: Easy to extend with custom functionality
+A small logger for browsers and servers, with levels, colors, timestamps and timers. It has no dependencies.
 
 ## Installation
 
@@ -23,7 +12,7 @@ yarn add @ecopages/logger
 bun add @ecopages/logger
 ```
 
-## Basic Usage
+## Usage
 
 ```ts
 import { Logger } from "@ecopages/logger";
@@ -38,72 +27,87 @@ logger.error("This is an error message");
 logger.debug("This is a debug message"); // Only shown if debug is enabled
 ```
 
-## Advanced Configuration
+Every log method accepts any value and returns the logger, so calls can be chained.
 
-The logger supports various configuration options:
+## Configuration
 
 ```ts
 const logger = new Logger("[my-app]", {
-	debug: true, // Enable debug messages
-	color: true, // Enable colored output
-	timestamp: true, // Add timestamps to messages
-	timestampFormat: "full", // Configure timestamp format
-	locale: "de-DE", // Optional locale for timestamps
-	verboseTimer: true, // Show timer start messages
+	level: "WARN",
+	timestamp: true,
+	timestampFormat: "full",
+	colors: { WARN: "#ff8800", ERROR: { color: "white", background: "red" } },
+});
+```
+
+| Option            | Type                                                    | Default   | Description                                                      |
+| ----------------- | ------------------------------------------------------- | --------- | ---------------------------------------------------------------- |
+| `debug`           | boolean                                                 | `false`   | Print debug messages. Short for `level: "DEBUG"`                 |
+| `level`           | "DEBUG" \| "INFO" \| "WARN" \| "ERROR" \| "SILENT"       | `"INFO"`  | Least severe level to print. Wins over `debug`                   |
+| `color`           | boolean                                                 | automatic | Turn colors on or off. See [Colors](#colors)                     |
+| `colors`          | Partial<ColorConfig>                                    | -         | Color or style of each level                                     |
+| `levelLabel`      | boolean                                                 | `false`   | Print the level's name after the prefix                          |
+| `timestamp`       | boolean                                                 | `false`   | Start each line with a timestamp                                 |
+| `timestampFormat` | "full" \| "time" \| "short"                             | `"time"`  | Timestamp format                                                 |
+| `locale`          | string \| string[]                                      | `"en-US"` | Locale of the timestamp                                          |
+| `verboseTimer`    | boolean                                                 | `false`   | Also log when a timer starts                                     |
+
+Timers count as `INFO`.
+
+### Timestamp formats
+
+- `full`: date and time
+- `short`: date without the year, and time
+- `time`: time only
+
+## Colors
+
+`colors` takes the same values in browsers and in terminals. The logger renders them as CSS or as ANSI codes.
+
+```ts
+const logger = new Logger("[my-app]", {
 	colors: {
-		// Custom colors
-		INFO: "color: purple",
-		ERROR: "color: darkred",
+		INFO: "cyan",
+		WARN: "#ff8800",
+		ERROR: { color: "white", background: "red", bold: true },
+		DEBUG: { color: "gray", italic: true },
 	},
 });
 ```
 
-### Configuration Options
+- **Names:** `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white` and `gray`. Terminals draw them with the user's theme. In browser consoles all but `black` and `white` are readable on light and dark themes.
+- **Hex values:** `#rgb` or `#rrggbb`. A terminal without true color shows a close one.
+- **Styles:** an object with any of `color`, `background`, `bold`, `dim`, `italic` and `underline`.
 
-| Option            | Type                        | Default | Description                  |
-| ----------------- | --------------------------- | ------- | ---------------------------- |
-| `debug`           | boolean                     | `false` | Enable debug level messages  |
-| `color`           | boolean                     | `true`  | Enable colored output        |
-| `timestamp`       | boolean                     | `false` | Add timestamps to messages   |
-| `timestampFormat` | "full" \| "time" \| "short" | "time"  | Timestamp format             |
-| `locale`          | string \| string[]          | "en-US" | Locale used for timestamps   |
-| `verboseTimer`    | boolean                     | `false` | Show timer start messages    |
-| `colors`          | Partial<ColorConfig>        | -       | Custom colors for log levels |
+Any other value throws a `TypeError` when the logger is created. The style covers the prefix and text. Objects, numbers and errors keep the console's own highlighting.
 
-### Timestamp Formats
+### When colors are used
 
-- `full`: full date and time
-- `time`: time only
-- `short`: short date and time
+Browser consoles use colors by default. On a server, stdout and stderr are checked separately:
 
-Timestamp output is generated via `toLocaleString(locale, ...)`.
-By default, locale is `en-US`; set `locale` to customize it.
+1. The `color` option wins when it is set.
+2. Otherwise a terminal uses the colors it supports, and a file or a pipe gets none. `NO_COLOR` turns colors off, and `FORCE_COLOR` turns them on.
 
-## Error Stack Traces
+Without color, set `levelLabel: true` to keep the severity visible:
 
-To keep stack traces, pass the actual `Error` object to `logger.error`:
+```ts
+new Logger("[my-app]", { levelLabel: true }).warn("Disk almost full");
+// Output: [my-app] WARN Disk almost full
+```
+
+## Errors
+
+Pass the error itself, not its message, to print its stack, cause and properties in the runtime's own format:
 
 ```ts
 try {
-	throw new Error("Something failed");
-} catch (error: unknown) {
-	if (error instanceof Error) {
-		logger.error(error); // preserves stack output
-	} else {
-		logger.error(new Error(String(error)));
-	}
+	await connect();
+} catch (error) {
+	logger.error("Connection failed:", error);
 }
 ```
 
-If you pass `error.message` (string) instead, the stack trace is not available.
-
-## Timer Functionality
-
-Timer behavior is consistent whether colors are enabled or disabled:
-
-- `color: true` → colorized timer output
-- `color: false` → plain timer output
-- `verboseTimer: true` → logs `start` message before duration output
+## Timers
 
 ```ts
 // Start a timer
@@ -111,13 +115,14 @@ logger.time("operation");
 
 // ... some operations ...
 
-// End the timer and log duration
+// End the timer and log its duration
 logger.timeEnd("operation");
+// Output: [my-app] operation: 123.45ms
 ```
 
-## Debug Utilities
+Ending a timer that was not started logs a warning.
 
-The logger provides several debug-specific methods:
+## Debug utilities
 
 ```ts
 // Check if debug mode is enabled
@@ -132,81 +137,4 @@ logger.debugTime("debug-operation");
 
 // End the debug timer (only logs when debug is enabled)
 logger.debugTimeEnd("debug-operation");
-```
-
-## Custom Colors
-
-Colors can be customized differently for browser and Node.js environments:
-
-```ts
-// Browser colors (CSS syntax)
-const logger = new Logger("[my-app]", {
-	colors: {
-		INFO: "color: purple",
-		ERROR: "color: darkred",
-		WARN: "color: orange",
-		DEBUG: "color: cyan",
-		TIMER: "color: magenta",
-	},
-});
-
-// Node.js colors (ANSI codes)
-const logger = new Logger("[my-app]", {
-	colors: {
-		INFO: "\x1b[35m", // Purple
-		ERROR: "\x1b[31m", // Red
-		WARN: "\x1b[33m", // Yellow
-		DEBUG: "\x1b[36m", // Cyan
-		TIMER: "\x1b[35m", // Magenta
-	},
-});
-```
-
-## Examples
-
-### With Timestamps and Colors
-
-```ts
-const logger = new Logger("[my-app]", {
-	timestamp: true,
-	timestampFormat: "full",
-});
-
-logger.info("Application started");
-// Output: [02/16/2024, 15:30:45] [my-app] Application started
-```
-
-### With Debug Messages
-
-```ts
-const logger = new Logger("[my-app]", { debug: true });
-
-logger.debug("Configuration loaded:", { port: 3000 });
-// Output: [my-app] Configuration loaded: { port: 3000 }
-```
-
-### With Timer
-
-```ts
-const logger = new Logger("[my-app]", { verboseTimer: true });
-
-logger.time("db-query");
-// ... database operation ...
-logger.timeEnd("db-query");
-// Output: [my-app] db-query: 123.45ms
-```
-
-### With Conditional Debug Timers
-
-```ts
-const logger = new Logger("[my-app]", { debug: true });
-
-// Only starts timer if debug is enabled
-logger.debugTime("expensive-calculation");
-
-// Some expensive operation
-const result = performExpensiveCalculation();
-
-// Only logs time if debug is enabled
-logger.debugTimeEnd("expensive-calculation");
 ```

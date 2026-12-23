@@ -1,356 +1,235 @@
-const Level = {
-  INFO: 'INFO',
-  ERROR: 'ERROR',
-  WARN: 'WARN',
-  DEBUG: 'DEBUG',
-  TIMER: 'TIMER',
-} as const;
+import { type LogColor, type LogStyle, parseStyle } from './colors.js';
+import { getStreamColorDepth, getTerminalProcess } from './environment.js';
+import { renderForBrowser, renderForTerminal } from './render.js';
 
-export type LevelType = (typeof Level)[keyof typeof Level];
+export type { LogColor, LogStyle };
 
-type LogArgument = string | number | boolean | object | null | undefined;
+export type LevelType = 'INFO' | 'ERROR' | 'WARN' | 'DEBUG' | 'TIMER';
 
-interface LogOptions {
-  level: LevelType;
-}
+/** The least severe level a logger prints. `SILENT` prints nothing. */
+export type MinimumLevel = Exclude<LevelType, 'TIMER'> | 'SILENT';
 
-export interface ColorConfig {
-  INFO: string;
-  ERROR: string;
-  WARN: string;
-  DEBUG: string;
-  TIMER: string;
-}
+/** The color or style of each level. */
+export type ColorConfig = Record<LevelType, LogColor | LogStyle>;
+
+type TimestampFormat = 'full' | 'time' | 'short';
 
 export interface LoggerOptions {
   /**
-   * If a debug option is set to true, debug messages will be logged.
+   * Prints debug messages. Short for `level: 'DEBUG'`, and ignored when `level` is set.
    */
   debug?: boolean;
   /**
-   * If a color option is set to true, the logger will log messages with default colors.
+   * The least severe level to print. Timers count as `INFO`.
+   * Defaults to 'INFO', or to 'DEBUG' when `debug` is true.
+   */
+  level?: MinimumLevel;
+  /**
+   * Turns colors on or off, whatever the environment says.
+   * By default a terminal decides, along with the `NO_COLOR` and `FORCE_COLOR` variables, and browsers use colors.
    */
   color?: boolean;
   /**
-   * If a timestamp option is set to true, the logger will log messages with a timestamp.
+   * The color or style of each level, in place of its default.
+   * The same value works in browsers and in terminals.
+   */
+  colors?: Partial<ColorConfig>;
+  /**
+   * Adds the level's name after the prefix, so severity is readable without color.
+   */
+  levelLabel?: boolean;
+  /**
+   * Adds a timestamp before the prefix.
    */
   timestamp?: boolean;
   /**
    * Format of the timestamp.
-   * Possible values:
    * - 'full' = date + time
-   * - 'time' = time only
-   * - 'short' = short date + time
+   * - 'time' = time only (default)
+   * - 'short' = date without the year + time
    */
-  timestampFormat?: 'full' | 'time' | 'short';
+  timestampFormat?: TimestampFormat;
   /**
-   * Locale used by timestamp formatting.
-   * Defaults to 'en-US' for deterministic output.
+   * Locale of the timestamp. Defaults to 'en-US', so output does not depend on the machine.
    */
   locale?: string | string[];
   /**
-   * Custom colors for different log levels.
-   * In browser: use CSS color values (e.g., '#00ff00', 'red', etc.)
-   * In Node.js: use ANSI color codes (e.g., '\x1b[32m')
-   */
-  colors?: Partial<ColorConfig>;
-  /**
-   * If true, logs when timers start. Useful for debugging.
+   * Also logs when a timer starts.
    */
   verboseTimer?: boolean;
 }
 
-const INFO: LogOptions = { level: Level.INFO };
-const ERROR: LogOptions = { level: Level.ERROR };
-const WARN: LogOptions = { level: Level.WARN };
-const DEBUG: LogOptions = { level: Level.DEBUG };
+const DEFAULT_COLORS: ColorConfig = {
+  INFO: 'green',
+  ERROR: 'red',
+  WARN: 'yellow',
+  DEBUG: 'cyan',
+  TIMER: 'magenta',
+};
 
-const isBrowser = typeof window !== 'undefined';
+const SEVERITY: Record<LevelType | MinimumLevel, number> = {
+  DEBUG: 0,
+  TIMER: 1,
+  INFO: 1,
+  WARN: 2,
+  ERROR: 3,
+  SILENT: 4,
+};
 
-const defaultBrowserColors: ColorConfig = {
-  INFO: 'color: #00ff00', // Green
-  ERROR: 'color: #ff0000', // Red
-  WARN: 'color: #ffff00', // Yellow
-  DEBUG: 'color: #00ffff', // Cyan
-  TIMER: 'color: #ff00ff', // Magenta
-} as const;
+const TIME_FIELDS: Intl.DateTimeFormatOptions = {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+};
 
-const defaultNodeColors: ColorConfig = {
-  INFO: '\x1b[32m', // Green
-  ERROR: '\x1b[31m', // Red
-  WARN: '\x1b[33m', // Yellow
-  DEBUG: '\x1b[36m', // Cyan
-  TIMER: '\x1b[35m', // Magenta
-} as const;
+const TIMESTAMP_FIELDS: Record<TimestampFormat, Intl.DateTimeFormatOptions> = {
+  full: { year: 'numeric', month: '2-digit', day: '2-digit', ...TIME_FIELDS },
+  short: { month: '2-digit', day: '2-digit', ...TIME_FIELDS },
+  time: TIME_FIELDS,
+};
 
 /**
- * Represents a logger that can be used to log messages with different log levels.
+ * Logs prefixed messages at different levels, to a terminal or to a browser console.
  */
 export class Logger {
   private readonly prefix: string;
-  private readonly colors: ColorConfig;
-  private options: LoggerOptions = {
-    debug: false,
-    color: true,
-    timestampFormat: 'time',
-    verboseTimer: false,
-  };
+  private readonly minimumSeverity: number;
+  private readonly color?: boolean;
+  private readonly styles: Record<LevelType, LogStyle>;
+  private readonly levelLabel: boolean;
+  private readonly timestamp?: Intl.DateTimeFormat;
+  private readonly verboseTimer: boolean;
   private readonly timers: Map<string, number> = new Map();
 
   /**
-   * Creates a new instance of the Logger class.
-   * @param prefix The prefix to be added to each log message.
+   * @param prefix The text to start each message with.
+   * @throws {TypeError} When `level` or a color in `colors` is not valid.
    */
-  constructor(prefix: string, options?: LoggerOptions) {
-    this.prefix = prefix;
-    if (options) {
-      this.options = {
-        ...this.options,
-        ...options,
-      };
+  constructor(prefix: string, options: LoggerOptions = {}) {
+    const { debug = false, level = debug ? 'DEBUG' : 'INFO', colors = {} } = options;
+    if (!Object.hasOwn(SEVERITY, level)) {
+      throw new TypeError(`Invalid log level ${JSON.stringify(level)}.`);
     }
 
-    // Initialize colors with defaults and any custom overrides
-    this.colors = {
-      ...(isBrowser ? defaultBrowserColors : defaultNodeColors),
-      ...options?.colors,
+    const styleOf = (type: LevelType) => parseStyle(colors[type] ?? DEFAULT_COLORS[type]);
+
+    this.prefix = prefix;
+    this.minimumSeverity = SEVERITY[level];
+    this.color = options.color;
+    this.styles = {
+      INFO: styleOf('INFO'),
+      ERROR: styleOf('ERROR'),
+      WARN: styleOf('WARN'),
+      DEBUG: styleOf('DEBUG'),
+      TIMER: styleOf('TIMER'),
     };
+    this.levelLabel = options.levelLabel ?? false;
+    this.verboseTimer = options.verboseTimer ?? false;
+    if (options.timestamp) {
+      this.timestamp = new Intl.DateTimeFormat(
+        options.locale ?? 'en-US',
+        TIMESTAMP_FIELDS[options.timestampFormat ?? 'time'],
+      );
+    }
   }
 
   /**
    * Logs an informational message.
-   * @param args The arguments to be logged.
    */
-  info(...args: LogArgument[]) {
-    this.logInternal(INFO, ...args);
-    return this;
+  info(...args: unknown[]): this {
+    return this.write('INFO', args);
   }
 
   /**
-   * Logs a warning message.
-   * @param args The arguments to be logged.
+   * Logs a warning, with `console.warn`.
    */
-  warn(...args: LogArgument[]) {
-    this.logInternal(WARN, ...args);
-    return this;
+  warn(...args: unknown[]): this {
+    return this.write('WARN', args);
   }
 
   /**
-   * Logs an error message.
-   * Accepts unknown values (e.g. strict TypeScript catch variables).
-   * When an {@link Error} is provided, its stack (or name/message fallback)
-   * is logged so stack traces remain visible.
-   * @param args The arguments to be logged.
+   * Logs an error, with `console.error`.
+   * Pass the `Error` itself, not its message, to print its stack, cause and properties.
    */
-  error(...args: unknown[]) {
-    this.logInternal(ERROR, ...args);
-    return this;
+  error(...args: unknown[]): this {
+    return this.write('ERROR', args);
   }
 
   /**
-   * Logs a debug message.
-   * This method will only log messages if the debug option is set to true.
-   * @param args The arguments to be logged.
+   * Logs a debug message, when debug messages are enabled.
    */
-  debug(...args: LogArgument[]) {
-    if (this.options.debug) {
-      this.logInternal(DEBUG, ...args);
-    }
-    return this;
+  debug(...args: unknown[]): this {
+    return this.write('DEBUG', args);
   }
 
   /**
-   * Starts a timer with a label.
-   * Timer behavior is unified across color modes:
-   * - with `color: true`, output is colorized
-   * - with `color: false`, output is plain text
-   * @param label The label for the timer.
-   */
-  time(label: string, level: LevelType = Level.TIMER) {
-    this.timers.set(label, performance.now());
-    if (this.options.verboseTimer) {
-      if (isBrowser) {
-        if (this.options.color) {
-          console.log(`%c${this.prefix} ${label}: start`, this.getColor(level));
-        } else {
-          console.log(`${this.prefix} ${label}: start`);
-        }
-      } else {
-        if (this.options.color) {
-          const color = this.getColor(level);
-          console.log(`${color}${this.prefix} ${label}: start${'\x1b[0m'}`);
-        } else {
-          console.log(`${this.prefix} ${label}: start`);
-        }
-      }
-    }
-  }
-
-  /**
-   * Ends a timer with a label.
-   * Logs a warning if the timer label was not started.
-   * @param label The label for the timer.
-   */
-  timeEnd(label: string, level: LevelType = Level.TIMER) {
-    const startTime = this.timers.get(label);
-    if (startTime === undefined) {
-      console.warn(`Timer '${this.prefix} ${label}' does not exist`);
-      return;
-    }
-
-    const duration = performance.now() - startTime;
-    this.timers.delete(label);
-
-    if (isBrowser) {
-      if (this.options.color) {
-        console.log(`%c${this.prefix} ${label}: ${duration.toFixed(2)}ms`, this.getColor(level));
-      } else {
-        console.log(`${this.prefix} ${label}: ${duration.toFixed(2)}ms`);
-      }
-    } else {
-      if (this.options.color) {
-        const color = this.getColor(level);
-        console.log(`${color}${this.prefix} ${label}: ${duration.toFixed(2)}ms${'\x1b[0m'}`);
-      } else {
-        console.log(`${this.prefix} ${label}: ${duration.toFixed(2)}ms`);
-      }
-    }
-  }
-
-  private getTimestamp(): string {
-    if (!this.options.timestamp) return '';
-
-    const date = new Date();
-    let options: Intl.DateTimeFormatOptions;
-
-    switch (this.options.timestampFormat) {
-      case 'full':
-        options = {
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-          hour12: false,
-        };
-        break;
-      case 'short':
-        options = {
-          month: '2-digit',
-          day: '2-digit',
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-          hour12: false,
-        };
-        break;
-      default:
-        options = {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-          hour12: false,
-        };
-    }
-
-    const locale = this.options.locale ?? 'en-US';
-    return `[${date.toLocaleString(locale, options)}] `;
-  }
-
-  private getColor(level: LevelType): string {
-    return this.colors[level] ?? '';
-  }
-
-  private getFormatSpecifier(arg: any): string {
-    if (arg === null) return '%s';
-    if (arg === undefined) return '%s';
-
-    switch (typeof arg) {
-      case 'object':
-        return '%o';
-      case 'number':
-        return '%d';
-      case 'boolean':
-        return '%s';
-      default:
-        return '%s';
-    }
-  }
-
-  private normalizeLogArgs(level: LevelType | undefined, args: any[]): any[] {
-    if (level !== Level.ERROR) {
-      return args;
-    }
-
-    return args.map((arg) => {
-      if (arg instanceof Error) {
-        return arg.stack ?? `${arg.name}: ${arg.message}`;
-      }
-
-      return arg;
-    });
-  }
-
-  private getConsoleMethod(level?: LevelType): (...data: any[]) => void {
-    switch (level) {
-      case Level.ERROR:
-        return console.error.bind(console);
-      case Level.WARN:
-        return console.warn.bind(console);
-      default:
-        return console.log.bind(console);
-    }
-  }
-
-  private logInternal(logOptions?: LogOptions, ...args: any[]) {
-    const timestamp = this.getTimestamp();
-    const prefix = timestamp + this.prefix;
-    const normalizedArgs = this.normalizeLogArgs(logOptions?.level, args);
-    const logMethod = this.getConsoleMethod(logOptions?.level);
-
-    if (!this.options.color) {
-      logMethod(prefix, ...normalizedArgs);
-      return;
-    }
-
-    if (isBrowser) {
-      const style = logOptions ? this.getColor(logOptions.level) : '';
-      const formatters = normalizedArgs.map((arg) => this.getFormatSpecifier(arg));
-      logMethod(`%c${prefix} ${formatters.join(' ')}`, style, ...normalizedArgs);
-      return;
-    }
-
-    const color = logOptions ? this.getColor(logOptions.level) : '';
-    const reset = '\x1b[0m';
-    logMethod(`${color}${prefix}`, ...normalizedArgs, reset);
-  }
-
-  /**
-   * Checks if debug mode is currently enabled.
-   * @returns {boolean} - True if debug mode is enabled, false otherwise.
+   * Checks if debug messages are printed.
    */
   isDebugEnabled(): boolean {
-    return !!this.options.debug;
+    return this.isEnabled('DEBUG');
   }
 
   /**
-   * Starts a timer with a label only if debug mode is enabled.
-   * @param label The label for the timer.
+   * Starts a timer.
+   * @param label The name to end the timer with.
+   * @param level The level to log the timer at.
    */
-  debugTime(label: string) {
-    if (this.isDebugEnabled()) {
-      this.time(label, Level.DEBUG);
-    }
+  time(label: string, level: LevelType = 'TIMER'): this {
+    this.timers.set(label, performance.now());
+    return this.verboseTimer ? this.write(level, [`${label}: start`]) : this;
   }
 
   /**
-   * Ends a timer with a label only if debug mode is enabled.
-   * @param label The label for the timer.
+   * Ends a timer and logs its duration, or a warning when no timer has this label.
+   * @param label The name the timer was started with.
+   * @param level The level to log the timer at.
    */
-  debugTimeEnd(label: string) {
-    if (this.isDebugEnabled()) {
-      this.timeEnd(label, Level.DEBUG);
-    }
+  timeEnd(label: string, level: LevelType = 'TIMER'): this {
+    const startTime = this.timers.get(label);
+    if (startTime === undefined) return this.warn(`Timer '${label}' does not exist`);
+
+    this.timers.delete(label);
+    return this.write(level, [`${label}: ${(performance.now() - startTime).toFixed(2)}ms`]);
+  }
+
+  /**
+   * Starts a timer, when debug messages are enabled.
+   */
+  debugTime(label: string): this {
+    return this.isDebugEnabled() ? this.time(label, 'DEBUG') : this;
+  }
+
+  /**
+   * Ends a timer started with `debugTime` and logs its duration, when debug messages are enabled.
+   */
+  debugTimeEnd(label: string): this {
+    return this.isDebugEnabled() ? this.timeEnd(label, 'DEBUG') : this;
+  }
+
+  private isEnabled(level: LevelType): boolean {
+    return SEVERITY[level] >= this.minimumSeverity;
+  }
+
+  private write(level: LevelType, args: unknown[]): this {
+    if (!this.isEnabled(level)) return this;
+
+    const timestamp = this.timestamp && `[${this.timestamp.format(new Date())}]`;
+    const head = [timestamp, this.prefix, this.levelLabel && level].filter(Boolean);
+    const output = this.render(level, [...head, ...args]);
+
+    if (level === 'ERROR') console.error(...output);
+    else if (level === 'WARN') console.warn(...output);
+    else console.log(...output);
+    return this;
+  }
+
+  private render(level: LevelType, parts: unknown[]): unknown[] {
+    const style = this.styles[level];
+    const terminal = getTerminalProcess();
+    if (!terminal) return renderForBrowser(parts, this.color === false ? undefined : style);
+
+    const stream = level === 'ERROR' || level === 'WARN' ? terminal.stderr : terminal.stdout;
+    return renderForTerminal(parts, style, getStreamColorDepth(terminal, stream, this.color));
   }
 }
