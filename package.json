@@ -31,9 +31,7 @@
 		"@happy-dom/global-registrator": "^17.1.0",
 		"@types/bun": "latest",
 		"husky": "^9.0.10",
-		"lint-staged": "^15.2.2"
-	},
-	"peerDependencies": {
+		"lint-staged": "^15.2.2",
 		"typescript": "^5.0.0"
 	}
 }
